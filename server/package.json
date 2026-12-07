@@ -1,5 +1,5 @@
 {
-  "name": "webprogramming9-server",
+  "name": "lab-web-programming-10-server",
   "version": "1.0.0",
   "private": true,
   "type": "module",
@@ -7,12 +7,13 @@
     "node": ">=24"
   },
   "scripts": {
-    "start": "node server.js",
-    "dev": "node --watch server.js",
-    "test": "node --test"
+    "start": "node --env-file=.env server.js",
+    "dev": "node --watch --env-file=.env server.js",
+    "seed": "node --env-file=.env seed.js"
   },
   "dependencies": {
+    "cors": "^2.8.5",
     "express": "^5.1.0",
-    "cors": "^2.8.5"
+    "mongoose": "^9.13.6"
   }
 }
