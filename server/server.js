@@ -63,7 +63,63 @@ export function translateDatabaseError(error) {
   return null;
 }
 
-// Routes will be mounted here.
+function requirePlainObject(body) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    throw createHttpError(400, "Request body must be a JSON object.");
+  }
+  return body;
+}
+
+// --- Authors routes ---
+app.get("/api/authors", async (_req, res) => {
+  const authors = await Author.find().sort({ name: 1 });
+  return res.json(authors);
+});
+
+app.get("/api/authors/:id", async (req, res) => {
+  assertValidObjectId(req.params.id, "author id");
+  const author = await Author.findById(req.params.id);
+  if (!author) throw createHttpError(404, "Author not found.");
+  return res.json(author);
+});
+
+app.post("/api/authors", async (req, res) => {
+  const body = requirePlainObject(req.body);
+  const data = {};
+  if (body.name !== undefined) data.name = body.name;
+  if (body.born !== undefined) data.born = body.born;
+  const author = new Author(data);
+  await author.save();
+  return res.status(201).location(`/api/authors/${author.id}`).json(author);
+});
+
+app.patch("/api/authors/:id", async (req, res) => {
+  assertValidObjectId(req.params.id, "author id");
+  const body = requirePlainObject(req.body);
+  const author = await Author.findById(req.params.id);
+  if (!author) throw createHttpError(404, "Author not found.");
+  if ("name" in body) author.name = body.name;
+  if ("born" in body) author.born = body.born;
+  await author.save();
+  return res.json(author);
+});
+
+app.delete("/api/authors/:id", async (req, res) => {
+  assertValidObjectId(req.params.id, "author id");
+  const author = await Author.findById(req.params.id);
+  if (!author) throw createHttpError(404, "Author not found.");
+  const hasBooks = await Book.exists({ author: author._id });
+  if (hasBooks) {
+    throw createHttpError(
+      409,
+      "Cannot delete author because one or more books still reference them.",
+    );
+  }
+  await author.deleteOne();
+  return res.status(204).end();
+});
+
+// Books and stats routes will be mounted here.
 
 app.use("/api", (_req, res) => res.status(404).json({ error: "Not found" }));
 app.use((_req, res) => res.status(404).json({ error: "Not found" }));
