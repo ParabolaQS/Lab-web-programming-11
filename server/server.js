@@ -1,65 +1,108 @@
 import express from "express";
 import cors from "cors";
+import mongoose from "mongoose";
 import { fileURLToPath } from "node:url";
-import {
-  getBooks,
-  getBook,
-  getStats,
-  createBook,
-  updateBook,
-  deleteBook,
-} from "./booksStore.js";
-import { validateId, validateQuery, selectBooks } from "./validate.js";
+import { Author } from "./models/Author.js";
+import { Book, GENRES } from "./models/Book.js";
+
+const PORT = Number(process.env.PORT) || 3000;
+const CLIENT_ORIGIN = process.env.CLIENT_ORIGIN || "http://localhost:5173";
+const MONGODB_URI =
+  process.env.MONGODB_URI || "mongodb://127.0.0.1:27017/readinglist";
+
 export const app = express();
+
 app.use((req, res, next) => {
   console.log(`${new Date().toISOString()} ${req.method} ${req.originalUrl}`);
   next();
 });
-app.use(cors({ origin: process.env.CLIENT_ORIGIN || "http://localhost:5173" }));
+
+app.use(
+  cors({
+    origin: CLIENT_ORIGIN,
+    exposedHeaders: ["X-Total-Count", "Location"],
+  }),
+);
 app.use(express.json());
-app.get("/api/books", async (req, res) => {
-  const query = validateQuery(req.query);
-  return res.json(selectBooks(await getBooks(), query));
-});
-app.get("/api/books/:id", async (req, res) => {
-  const book = await getBook(validateId(req.params.id));
-  if (!book) return res.status(404).json({ error: "Book not found." });
-  return res.json(book);
-});
-app.get("/api/stats", async (req, res) => res.json(await getStats()));
-app.post("/api/books", async (req, res) => {
-  const book = await createBook(req.body);
-  return res.status(201).location(`/api/books/${book.id}`).json(book);
-});
-app.put("/api/books/:id", async (req, res) =>
-  res.json(await updateBook(validateId(req.params.id), req.body)),
-);
-app.patch("/api/books/:id", async (req, res) =>
-  res.json(await updateBook(validateId(req.params.id), req.body, true)),
-);
-app.delete("/api/books/:id", async (req, res) => {
-  await deleteBook(validateId(req.params.id));
-  return res.status(204).end();
-});
-// Deliberate teaching endpoint, documented in README.
-app.get("/api/crash", async () => {
-  throw new Error("Deliberate async error demonstration");
-});
-app.use((req, res) => res.status(404).json({ error: "Not found" }));
-app.use((error, req, res, next) => {
+
+export function createHttpError(status, message, details) {
+  const error = new Error(message);
+  error.status = status;
+  if (details) error.details = details;
+  return error;
+}
+
+export function assertValidObjectId(id, label = "id") {
+  if (!mongoose.isObjectIdOrHexString(id)) {
+    throw createHttpError(400, `Invalid ${label} format.`);
+  }
+}
+
+export function translateDatabaseError(error) {
+  if (error?.name === "ValidationError") {
+    const details = Object.values(error.errors).map((e) => e.message);
+    return {
+      status: 400,
+      body: { error: "Validation failed.", details },
+    };
+  }
+  if (error?.name === "CastError") {
+    return {
+      status: 400,
+      body: { error: `Invalid value for ${error.path || "id"}.` },
+    };
+  }
+  if (error?.code === 11000) {
+    const fields = Object.keys(error.keyPattern || {});
+    const label = fields.length ? fields.join(" and ") : "record";
+    return {
+      status: 409,
+      body: { error: `A record with that ${label} already exists.` },
+    };
+  }
+  return null;
+}
+
+// Routes will be mounted here.
+
+app.use("/api", (_req, res) => res.status(404).json({ error: "Not found" }));
+app.use((_req, res) => res.status(404).json({ error: "Not found" }));
+
+app.use((error, _req, res, next) => {
   if (res.headersSent) return next(error);
-  if (error.type === "entity.parse.failed")
+  if (error.type === "entity.parse.failed") {
     return res.status(400).json({ error: "Malformed JSON body." });
-  if (error.type === "entity.too.large")
+  }
+  if (error.type === "entity.too.large") {
     return res.status(413).json({ error: "JSON body is too large." });
-  if ([400, 404, 409].includes(error.status))
-    return res.status(error.status).json({ error: error.message });
+  }
+  if ([400, 404, 409].includes(error.status)) {
+    const payload = { error: error.message };
+    if (error.details) payload.details = error.details;
+    return res.status(error.status).json(payload);
+  }
+  const translated = translateDatabaseError(error);
+  if (translated) {
+    return res.status(translated.status).json(translated.body);
+  }
   console.error(error);
   return res.status(500).json({ error: "Something went wrong" });
 });
+
+export async function startServer() {
+  try {
+    await mongoose.connect(MONGODB_URI, { serverSelectionTimeoutMS: 5000 });
+    await Promise.all([Author.init(), Book.init()]);
+  } catch (error) {
+    console.error("Failed to connect to MongoDB:", error.message);
+    process.exit(1);
+  }
+
+  return app.listen(PORT, () => {
+    console.log(`Reading List API listening on http://localhost:${PORT}`);
+  });
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const port = process.env.PORT || 3000;
-  app.listen(port, () =>
-    console.log(`Reading List API: http://localhost:${port}`),
-  );
+  startServer();
 }
