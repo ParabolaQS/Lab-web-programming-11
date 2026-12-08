@@ -239,7 +239,100 @@ app.get("/api/books/:id", async (req, res) => {
   return res.json(book);
 });
 
-// Books write routes and stats will be mounted here.
+async function assertAuthorExists(authorId) {
+  if (authorId === undefined || authorId === null || authorId === "") {
+    return;
+  }
+  if (!mongoose.isObjectIdOrHexString(authorId)) {
+    throw createHttpError(400, "Referenced author id is invalid.");
+  }
+  const exists = await Author.exists({ _id: authorId });
+  if (!exists) {
+    throw createHttpError(400, "Referenced author does not exist.");
+  }
+}
+
+function assertTagsArrayIfProvided(body) {
+  if (body.tags !== undefined && !Array.isArray(body.tags)) {
+    throw createHttpError(400, "Tags must be an array of strings.");
+  }
+}
+
+// --- Books write routes ---
+app.post("/api/books", async (req, res) => {
+  const body = requirePlainObject(req.body);
+  assertTagsArrayIfProvided(body);
+  await assertAuthorExists(body.author);
+
+  const book = new Book({
+    title: body.title,
+    author: body.author,
+    year: body.year,
+    ...(body.genre !== undefined ? { genre: body.genre } : {}),
+    ...(body.read !== undefined ? { read: body.read } : {}),
+    ...(body.rating !== undefined ? { rating: body.rating } : {}),
+    ...(body.tags !== undefined ? { tags: body.tags } : {}),
+  });
+
+  await book.save();
+  await book.populate("author", "name");
+  return res.status(201).location(`/api/books/${book.id}`).json(book);
+});
+
+app.put("/api/books/:id", async (req, res) => {
+  assertValidObjectId(req.params.id, "book id");
+  const body = requirePlainObject(req.body);
+  assertTagsArrayIfProvided(body);
+
+  const book = await Book.findById(req.params.id);
+  if (!book) throw createHttpError(404, "Book not found.");
+
+  await assertAuthorExists(body.author);
+
+  book.title = body.title;
+  book.author = body.author;
+  book.year = body.year;
+  book.genre = body.genre !== undefined ? body.genre : "other";
+  book.read = body.read !== undefined ? body.read : false;
+  book.rating = body.rating !== undefined ? body.rating : null;
+  book.tags = body.tags !== undefined ? body.tags : [];
+
+  await book.save();
+  await book.populate("author", "name");
+  return res.json(book);
+});
+
+app.patch("/api/books/:id", async (req, res) => {
+  assertValidObjectId(req.params.id, "book id");
+  const body = requirePlainObject(req.body);
+  assertTagsArrayIfProvided(body);
+
+  const book = await Book.findById(req.params.id);
+  if (!book) throw createHttpError(404, "Book not found.");
+
+  if ("author" in body) {
+    await assertAuthorExists(body.author);
+  }
+
+  for (const field of ["title", "author", "year", "genre", "read", "rating", "tags"]) {
+    if (field in body) {
+      book[field] = body[field];
+    }
+  }
+
+  await book.save();
+  await book.populate("author", "name");
+  return res.json(book);
+});
+
+app.delete("/api/books/:id", async (req, res) => {
+  assertValidObjectId(req.params.id, "book id");
+  const deleted = await Book.findByIdAndDelete(req.params.id);
+  if (!deleted) throw createHttpError(404, "Book not found.");
+  return res.status(204).end();
+});
+
+// Stats route will be mounted here.
 
 app.use("/api", (_req, res) => res.status(404).json({ error: "Not found" }));
 app.use((_req, res) => res.status(404).json({ error: "Not found" }));
