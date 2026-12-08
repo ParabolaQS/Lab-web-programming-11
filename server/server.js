@@ -119,7 +119,127 @@ app.delete("/api/authors/:id", async (req, res) => {
   return res.status(204).end();
 });
 
-// Books and stats routes will be mounted here.
+const ALLOWED_SORTS = new Set(["title", "year", "rating", "createdAt"]);
+
+function escapeRegex(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function parseBooksQuery(query) {
+  for (const [key, value] of Object.entries(query)) {
+    if (Array.isArray(value)) {
+      throw createHttpError(400, `Query parameter "${key}" must not be repeated.`);
+    }
+  }
+
+  const filter = {};
+
+  if (query.genre !== undefined && query.genre !== "") {
+    if (!GENRES.includes(query.genre)) {
+      throw createHttpError(
+        400,
+        `Invalid genre. Expected one of: ${GENRES.join(", ")}.`,
+      );
+    }
+    filter.genre = query.genre;
+  }
+
+  if (query.read !== undefined && query.read !== "") {
+    if (query.read !== "true" && query.read !== "false") {
+      throw createHttpError(400, 'Query parameter "read" must be "true" or "false".');
+    }
+    filter.read = query.read === "true";
+  }
+
+  if (query.author !== undefined && query.author !== "") {
+    if (!mongoose.isObjectIdOrHexString(query.author)) {
+      throw createHttpError(400, 'Query parameter "author" must be a valid id.');
+    }
+    filter.author = query.author;
+  }
+
+  if (query.tag !== undefined && query.tag !== "") {
+    const normalizedTag = String(query.tag).trim().toLowerCase();
+    if (!normalizedTag || normalizedTag.length > 20) {
+      throw createHttpError(400, 'Query parameter "tag" must be 1 to 20 characters.');
+    }
+    filter.tags = normalizedTag;
+  }
+
+  if (query.q !== undefined && query.q !== "") {
+    const trimmed = String(query.q).trim();
+    if (trimmed) {
+      filter.title = { $regex: escapeRegex(trimmed), $options: "i" };
+    }
+  }
+
+  let sort = "createdAt";
+  if (query.sort !== undefined && query.sort !== "") {
+    if (!ALLOWED_SORTS.has(query.sort)) {
+      throw createHttpError(
+        400,
+        "Invalid sort field. Expected title, year, rating or createdAt.",
+      );
+    }
+    sort = query.sort;
+  }
+
+  let order = "asc";
+  if (query.order !== undefined && query.order !== "") {
+    if (query.order !== "asc" && query.order !== "desc") {
+      throw createHttpError(400, 'Query parameter "order" must be "asc" or "desc".');
+    }
+    order = query.order;
+  }
+
+  let limit = 10;
+  if (query.limit !== undefined && query.limit !== "") {
+    if (!/^\d+$/.test(String(query.limit))) {
+      throw createHttpError(400, 'Query parameter "limit" must be an integer between 1 and 50.');
+    }
+    limit = Number(query.limit);
+    if (limit < 1 || limit > 50) {
+      throw createHttpError(400, 'Query parameter "limit" must be between 1 and 50.');
+    }
+  }
+
+  let page = 1;
+  if (query.page !== undefined && query.page !== "") {
+    if (!/^\d+$/.test(String(query.page))) {
+      throw createHttpError(400, 'Query parameter "page" must be a positive integer.');
+    }
+    page = Number(query.page);
+    if (page < 1) {
+      throw createHttpError(400, 'Query parameter "page" must be at least 1.');
+    }
+  }
+
+  return { filter, sort, dir: order === "desc" ? -1 : 1, limit, page };
+}
+
+// --- Books read routes ---
+app.get("/api/books", async (req, res) => {
+  const { filter, sort, dir, limit, page } = parseBooksQuery(req.query);
+  const [books, total] = await Promise.all([
+    Book.find(filter)
+      .populate("author", "name")
+      .sort({ [sort]: dir, _id: dir })
+      .skip((page - 1) * limit)
+      .limit(limit),
+    Book.countDocuments(filter),
+  ]);
+  res.set("X-Total-Count", String(total));
+  return res.json(books);
+});
+
+app.get("/api/books/:id", async (req, res) => {
+  assertValidObjectId(req.params.id, "book id");
+  const book = await Book.findById(req.params.id).populate("author", "name");
+  if (!book) throw createHttpError(404, "Book not found.");
+  return res.json(book);
+});
+
+// Books write routes and stats will be mounted here.
 
 app.use("/api", (_req, res) => res.status(404).json({ error: "Not found" }));
 app.use((_req, res) => res.status(404).json({ error: "Not found" }));
