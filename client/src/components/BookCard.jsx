@@ -5,7 +5,16 @@ export default function BookCard({ book, busy, onEdit, onPatch, onDelete }) {
         {book.genre} · {book.year}
       </p>
       <h3>{book.title}</h3>
-      <p className="author">{book.author}</p>
+      <p className="author">{book.author?.name ?? "Unknown author"}</p>
+      {Array.isArray(book.tags) && book.tags.length > 0 && (
+        <ul className="tags-list" aria-label="Tags">
+          {book.tags.map((tag) => (
+            <li key={tag} className="tag-chip">
+              #{tag}
+            </li>
+          ))}
+        </ul>
+      )}
       <div className="book-controls">
         <label className="checkbox">
           <input
