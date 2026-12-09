@@ -332,7 +332,56 @@ app.delete("/api/books/:id", async (req, res) => {
   return res.status(204).end();
 });
 
-// Stats route will be mounted here.
+// --- Statistics route ---
+app.get("/api/stats", async (_req, res) => {
+  const [result] = await Book.aggregate([
+    {
+      $facet: {
+        summary: [
+          {
+            $group: {
+              _id: null,
+              total: { $sum: 1 },
+              read: { $sum: { $cond: ["$read", 1, 0] } },
+              ratingSum: {
+                $sum: {
+                  $cond: [{ $ne: ["$rating", null] }, "$rating", 0],
+                },
+              },
+              ratingCount: {
+                $sum: {
+                  $cond: [{ $ne: ["$rating", null] }, 1, 0],
+                },
+              },
+            },
+          },
+        ],
+        byGenre: [
+          { $group: { _id: "$genre", count: { $sum: 1 } } },
+          { $sort: { _id: 1 } },
+        ],
+      },
+    },
+  ]);
+
+  const summary = result?.summary?.[0];
+  const total = summary?.total ?? 0;
+  const read = summary?.read ?? 0;
+  const unread = total - read;
+  const averageRating =
+    summary && summary.ratingCount > 0
+      ? Number((summary.ratingSum / summary.ratingCount).toFixed(2))
+      : null;
+
+  const byGenre = {};
+  for (const entry of result?.byGenre ?? []) {
+    if (entry.count > 0) {
+      byGenre[entry._id] = entry.count;
+    }
+  }
+
+  return res.json({ total, read, unread, averageRating, byGenre });
+});
 
 app.use("/api", (_req, res) => res.status(404).json({ error: "Not found" }));
 app.use((_req, res) => res.status(404).json({ error: "Not found" }));
