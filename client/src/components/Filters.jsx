@@ -1,27 +1,52 @@
 import { GENRES } from "./BookForm.jsx";
-export default function Filters({ filters, onChange }) {
+
+export default function Filters({ filters, authors, onChange }) {
   const change = (event) =>
     onChange({ ...filters, [event.target.name]: event.target.value, page: 1 });
+
   return (
     <div className="filters">
       <label>
-        Search
+        Search title
         <input
           name="q"
           type="search"
-          placeholder="Title or author"
+          placeholder="Search by title"
           value={filters.q}
           onChange={change}
         />
+      </label>
+      <label>
+        Author
+        <select name="author" value={filters.author} onChange={change}>
+          <option value="">All authors</option>
+          {authors.map((author) => (
+            <option key={author.id} value={author.id}>
+              {author.name}
+            </option>
+          ))}
+        </select>
       </label>
       <label>
         Genre
         <select name="genre" value={filters.genre} onChange={change}>
           <option value="">All genres</option>
           {GENRES.map((genre) => (
-            <option key={genre}>{genre}</option>
+            <option key={genre} value={genre}>
+              {genre}
+            </option>
           ))}
         </select>
+      </label>
+      <label>
+        Tag
+        <input
+          name="tag"
+          type="search"
+          placeholder="e.g. classic"
+          value={filters.tag}
+          onChange={change}
+        />
       </label>
       <label>
         Reading status
@@ -34,9 +59,8 @@ export default function Filters({ filters, onChange }) {
       <label>
         Sort by
         <select name="sort" value={filters.sort} onChange={change}>
-          <option value="">Date added</option>
+          <option value="createdAt">Date added</option>
           <option value="title">Title</option>
-          <option value="author">Author</option>
           <option value="year">Year</option>
           <option value="rating">Rating</option>
         </select>
