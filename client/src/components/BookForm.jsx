@@ -1,4 +1,5 @@
 import { useState } from "react";
+
 export const GENRES = [
   "fiction",
   "non-fiction",
@@ -7,19 +8,30 @@ export const GENRES = [
   "fantasy",
   "other",
 ];
-export default function BookForm({ book, busy, onSave, onCancel }) {
+
+export default function BookForm({ book, authors, busy, onSave, onCancel }) {
   const [draft, setDraft] = useState(
     book
-      ? { ...book, rating: book.rating ?? "" }
+      ? {
+          title: book.title,
+          author: book.author?.id ?? "",
+          year: book.year,
+          genre: book.genre,
+          read: book.read,
+          rating: book.rating ?? "",
+          tagsText: Array.isArray(book.tags) ? book.tags.join(", ") : "",
+        }
       : {
           title: "",
-          author: "",
+          author: authors[0]?.id ?? "",
           year: new Date().getFullYear(),
           genre: "fiction",
           read: false,
           rating: "",
+          tagsText: "",
         },
   );
+
   function change(event) {
     const { name, value, type, checked } = event.target;
     setDraft((previous) => ({
@@ -28,9 +40,15 @@ export default function BookForm({ book, busy, onSave, onCancel }) {
       ...(name === "read" && !checked ? { rating: "" } : {}),
     }));
   }
+
   function submit(event) {
     event.preventDefault();
     if (busy) return;
+    const tags = draft.tagsText
+      .split(",")
+      .map((tag) => tag.trim())
+      .filter(Boolean);
+
     onSave({
       title: draft.title,
       author: draft.author,
@@ -38,8 +56,10 @@ export default function BookForm({ book, busy, onSave, onCancel }) {
       genre: draft.genre,
       read: draft.read,
       rating: draft.rating === "" ? null : Number(draft.rating),
+      tags,
     });
   }
+
   return (
     <form onSubmit={submit} className="book-form">
       <fieldset disabled={busy}>
@@ -56,13 +76,19 @@ export default function BookForm({ book, busy, onSave, onCancel }) {
         </label>
         <label>
           Author
-          <input
+          <select
             name="author"
             value={draft.author}
             onChange={change}
             required
-            maxLength="100"
-          />
+          >
+            <option value="">Select an author</option>
+            {authors.map((author) => (
+              <option key={author.id} value={author.id}>
+                {author.name}
+              </option>
+            ))}
+          </select>
         </label>
         <div className="form-row">
           <label>
@@ -82,11 +108,22 @@ export default function BookForm({ book, busy, onSave, onCancel }) {
             Genre
             <select name="genre" value={draft.genre} onChange={change}>
               {GENRES.map((genre) => (
-                <option key={genre}>{genre}</option>
+                <option key={genre} value={genre}>
+                  {genre}
+                </option>
               ))}
             </select>
           </label>
         </div>
+        <label>
+          Tags (comma-separated, up to 5)
+          <input
+            name="tagsText"
+            value={draft.tagsText}
+            onChange={change}
+            placeholder="classic, sci-fi, favorite"
+          />
+        </label>
         <label className="checkbox">
           <input
             type="checkbox"
@@ -113,7 +150,7 @@ export default function BookForm({ book, busy, onSave, onCancel }) {
           </select>
         </label>
         <div className="actions">
-          <button type="submit">
+          <button type="submit" disabled={busy}>
             {busy ? "Saving…" : book ? "Save replacement" : "Add book"}
           </button>
           {book && (
