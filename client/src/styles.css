@@ -247,6 +247,65 @@ legend {
   border: 1px dashed #b0c7bc;
   border-radius: 8px;
 }
+.tags-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  list-style: none;
+  padding: 0;
+  margin: 0 0 1rem;
+}
+.tag-chip {
+  font-size: 0.78rem;
+  padding: 0.2rem 0.55rem;
+  border-radius: 999px;
+  background: #e6f1ec;
+  color: #164b3a;
+  font-weight: 600;
+}
+.change-alert {
+  margin-bottom: 1rem;
+}
+.change-alert p {
+  margin: 0;
+}
+.change-alert ul {
+  margin: 0.5rem 0 0;
+  padding-left: 1.25rem;
+}
+.author-panel {
+  margin-top: 1.5rem;
+  background: #fff;
+  border: 1px solid #d5e1dc;
+  border-radius: 10px;
+  padding: 1.25rem;
+}
+.author-panel h2 {
+  margin-top: 0;
+}
+.author-form legend {
+  font-size: 1rem;
+  margin-bottom: 0.75rem;
+}
+.author-list {
+  list-style: none;
+  padding: 0;
+  margin: 1rem 0 0;
+  display: grid;
+  gap: 0.5rem;
+}
+.author-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid #e6f1ec;
+}
+.author-list button {
+  padding: 0.35rem 0.65rem;
+  font-size: 0.85rem;
+}
 footer {
   text-align: center;
   padding: 2rem;

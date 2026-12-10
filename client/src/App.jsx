@@ -7,96 +7,149 @@ import {
   patchBook,
   deleteBook,
 } from "./api/books.js";
+import { listAuthors, createAuthor, deleteAuthor } from "./api/authors.js";
 import Filters from "./components/Filters.jsx";
 import BookForm from "./components/BookForm.jsx";
 import BookCard from "./components/BookCard.jsx";
 import Stats from "./components/Stats.jsx";
+import AuthorPanel from "./components/AuthorPanel.jsx";
+
+function formatError(err) {
+  return {
+    message: err?.message || "An unexpected error occurred.",
+    details: Array.isArray(err?.details) ? err.details : [],
+  };
+}
+
 export default function App() {
   const [filters, setFilters] = useState({
     q: "",
+    author: "",
     genre: "",
+    tag: "",
     read: "",
-    sort: "",
+    sort: "createdAt",
     order: "asc",
     page: 1,
-    limit: 12,
+    limit: 6,
   });
   const [books, setBooks] = useState([]);
+  const [totalBooks, setTotalBooks] = useState(0);
+  const [authors, setAuthors] = useState([]);
   const [stats, setStats] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const [changeError, setChangeError] = useState("");
+  const [error, setError] = useState(null);
+  const [changeError, setChangeError] = useState(null);
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState(null);
   const [revision, setRevision] = useState(0);
+  const [authorRevision, setAuthorRevision] = useState(0);
   const [formVersion, setFormVersion] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    listAuthors(controller.signal)
+      .then((data) => {
+        if (!controller.signal.aborted) setAuthors(data);
+      })
+      .catch((err) => {
+        if (!controller.signal.aborted) setChangeError(formatError(err));
+      });
+    return () => controller.abort();
+  }, [authorRevision]);
+
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
-    setError("");
+    setError(null);
     Promise.all([
       listBooks(filters, controller.signal),
       getStats(controller.signal),
     ])
-      .then(([data, summary]) => {
+      .then(([bookPage, summary]) => {
         if (!controller.signal.aborted) {
-          setBooks(data);
+          setBooks(bookPage.items);
+          setTotalBooks(bookPage.total);
           setStats(summary);
         }
       })
-      .catch((error) => {
-        if (!controller.signal.aborted) setError(error.message);
+      .catch((err) => {
+        if (!controller.signal.aborted) setError(formatError(err));
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
   }, [filters, revision]);
-  async function mutate(action, resetForm = false) {
-    if (busy) return;
+
+  async function mutate(action, { resetForm = false, refreshAuthors = false, stepBackPage = false } = {}) {
+    if (busy) return false;
     setBusy(true);
-    setChangeError("");
+    setChangeError(null);
     try {
-      await action(); // No optimistic updates: wait for server confirmation.
+      await action(); // Wait for server confirmation before updating UI.
       if (resetForm) {
         setEditing(null);
         setFormVersion((value) => value + 1);
       }
-      setRevision((value) => value + 1);
-    } catch (error) {
-      setChangeError(error.message);
+      if (refreshAuthors) {
+        setAuthorRevision((value) => value + 1);
+      }
+      if (stepBackPage) {
+        setFilters((prev) => ({ ...prev, page: Math.max(1, prev.page - 1) }));
+      } else {
+        setRevision((value) => value + 1);
+      }
+      return true;
+    } catch (err) {
+      setChangeError(formatError(err));
+      return false;
     } finally {
       setBusy(false);
     }
   }
+
+  const totalPages = Math.max(1, Math.ceil(totalBooks / filters.limit));
+
   return (
     <>
       <header>
         <strong>Reading List</strong>
-        <span>YOUR NEXT CHAPTER</span>
+        <span>MONGODB + MONGOOSE</span>
       </header>
       <main>
         <section className="intro">
-          <p className="eyebrow">A LITTLE SPACE FOR YOUR BOOKS</p>
+          <p className="eyebrow">PERSISTENT BOOK COLLECTION</p>
           <h1>
             Read more.
             <br />
             Remember the good ones.
           </h1>
           <p>
-            Keep a reading list, track your progress and rate your favourites.
+            Manage books, authors and tags backed by MongoDB with server-side
+            filtering, sorting and pagination.
           </p>
         </section>
+
         <Stats stats={stats} />
+
         <div className="workspace">
           <section className="collection">
             <h2>Your collection</h2>
-            <Filters filters={filters} onChange={setFilters} />
+            <Filters filters={filters} authors={authors} onChange={setFilters} />
+
             {loading ? (
               <p role="status">Loading books…</p>
             ) : error ? (
               <div role="alert">
-                <p>{error}</p>
+                <p>{error.message}</p>
+                {error.details.length > 0 && (
+                  <ul>
+                    {error.details.map((detail, idx) => (
+                      <li key={idx}>{detail}</li>
+                    ))}
+                  </ul>
+                )}
                 <button onClick={() => setRevision((value) => value + 1)}>
                   Retry
                 </button>
@@ -108,15 +161,18 @@ export default function App() {
                     key={book.id}
                     book={book}
                     busy={busy}
-                    onEdit={(book) => {
-                      setEditing(book);
-                      setChangeError("");
+                    onEdit={(selected) => {
+                      setEditing(selected);
+                      setChangeError(null);
                     }}
                     onPatch={(id, changes) =>
                       mutate(() => patchBook(id, changes))
                     }
                     onDelete={(id) =>
-                      mutate(() => deleteBook(id), editing?.id === id)
+                      mutate(() => deleteBook(id), {
+                        resetForm: editing?.id === id,
+                        stepBackPage: books.length === 1 && filters.page > 1,
+                      })
                     }
                   />
                 ))}
@@ -126,20 +182,23 @@ export default function App() {
                 No books match this view. Change your filters or add a book.
               </p>
             )}
+
             <div className="pagination">
               <button
                 className="secondary"
-                disabled={loading || filters.page === 1}
+                disabled={loading || filters.page <= 1}
                 onClick={() =>
                   setFilters((value) => ({ ...value, page: value.page - 1 }))
                 }
               >
                 Previous page
               </button>
-              <span>Page {filters.page}</span>
+              <span>
+                Page {filters.page} of {totalPages} ({totalBooks} total)
+              </span>
               <button
                 className="secondary"
-                disabled={loading || books.length < filters.limit}
+                disabled={loading || filters.page >= totalPages}
                 onClick={() =>
                   setFilters((value) => ({ ...value, page: value.page + 1 }))
                 }
@@ -148,29 +207,50 @@ export default function App() {
               </button>
             </div>
           </section>
+
           <aside>
-            {changeError && <p role="alert">{changeError}</p>}
+            {changeError && (
+              <div role="alert" className="change-alert">
+                <p>{changeError.message}</p>
+                {changeError.details.length > 0 && (
+                  <ul>
+                    {changeError.details.map((detail, idx) => (
+                      <li key={idx}>{detail}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+
             <BookForm
-              key={`${editing?.id ?? "new"}-${formVersion}`}
+              key={`${editing?.id ?? "new"}-${formVersion}-${authors.length}`}
               book={editing}
+              authors={authors}
               busy={busy}
               onCancel={() => setEditing(null)}
               onSave={(data) =>
                 mutate(
                   () =>
                     editing ? replaceBook(editing.id, data) : createBook(data),
-                  true,
+                  { resetForm: true },
                 )
               }
             />
-            <p className="note">
-              This demo stores books in server memory. Restarting the API
-              restores the original collection.
-            </p>
+
+            <AuthorPanel
+              authors={authors}
+              busy={busy}
+              onCreate={(data) =>
+                mutate(() => createAuthor(data), { refreshAuthors: true })
+              }
+              onDelete={(id) =>
+                mutate(() => deleteAuthor(id), { refreshAuthors: true })
+              }
+            />
           </aside>
         </div>
       </main>
-      <footer>Web Programming 9 · React + Express · Reading List</footer>
+      <footer>Web Programming 10 · React + Express + MongoDB · Reading List</footer>
     </>
   );
 }
