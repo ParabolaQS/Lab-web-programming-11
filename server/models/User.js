@@ -1,0 +1,38 @@
+import mongoose from "mongoose";
+import { applyToJSON } from "./toJSON.js";
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+const userSchema = new mongoose.Schema(
+  {
+    email: {
+      type: String,
+      required: [true, "Email is required."],
+      trim: true,
+      lowercase: true,
+      match: [EMAIL_PATTERN, "Email must be a valid email address."],
+    },
+    passwordHash: {
+      type: String,
+      required: [true, "Password hash is required."],
+      select: false,
+    },
+    role: {
+      type: String,
+      enum: {
+        values: ["user", "admin"],
+        message: "Role must be user or admin.",
+      },
+      default: "user",
+    },
+  },
+  {
+    timestamps: true,
+    strict: true,
+    toJSON: { transform: applyToJSON },
+  },
+);
+
+userSchema.index({ email: 1 }, { unique: true });
+
+export const User = mongoose.model("User", userSchema);
