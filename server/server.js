@@ -88,7 +88,74 @@ function requirePlainObject(body) {
 }
 
 // 4. Public auth routes (registered BEFORE requireAuth)
-// AUTH_ROUTES_PLACEHOLDER
+app.post("/api/auth/register", async (req, res) => {
+  const body = requirePlainObject(req.body);
+  const { email, password } = body;
+
+  if (typeof email !== "string" || typeof password !== "string") {
+    throw createHttpError(400, "Email and password must be strings.");
+  }
+  if (password.length < 8) {
+    throw createHttpError(400, "Password must be at least 8 characters long.");
+  }
+  if (Buffer.byteLength(password, "utf8") > 72) {
+    throw createHttpError(400, "Password must be at most 72 bytes.");
+  }
+
+  // Validate email format before spending CPU on bcrypt hashing.
+  const preview = new User({ email, passwordHash: "pending" });
+  const validationError = preview.validateSync(["email"]);
+  if (validationError) {
+    throw validationError;
+  }
+
+  const passwordHash = await bcrypt.hash(password, BCRYPT_COST);
+  // Ignore any role or unexpected field in req.body; registration always creates "user".
+  const user = new User({ email, passwordHash, role: "user" });
+  await user.save();
+
+  return res.status(201).json(user);
+});
+
+app.post("/api/auth/login", async (req, res) => {
+  const body = requirePlainObject(req.body);
+  const { email, password } = body;
+
+  if (
+    typeof email !== "string" ||
+    !email.trim() ||
+    typeof password !== "string" ||
+    !password.length
+  ) {
+    throw createHttpError(400, "Email and password are required strings.");
+  }
+
+  const normalizedEmail = email.trim().toLowerCase();
+  const user = await User.findOne({ email: normalizedEmail }).select(
+    "+passwordHash",
+  );
+
+  // Always run bcrypt.compare (against a dummy hash when user is missing) to reduce timing differences.
+  const passwordOk = await bcrypt.compare(
+    password,
+    user ? user.passwordHash : DUMMY_PASSWORD_HASH,
+  );
+
+  if (!user || !passwordOk) {
+    return res
+      .status(401)
+      .set("WWW-Authenticate", "Bearer")
+      .json({ error: "Invalid email or password." });
+  }
+
+  const token = jwt.sign(
+    { sub: user.id, role: user.role },
+    process.env.JWT_SECRET,
+    { algorithm: "HS256", expiresIn: JWT_EXPIRES_IN },
+  );
+
+  return res.json({ token, user });
+});
 
 // 5. Authentication protection by path prefix
 app.use("/api/me", requireAuth);
@@ -97,7 +164,9 @@ app.use("/api/stats", requireAuth);
 app.use("/api/authors", requireAuth);
 
 // 6. Authenticated routes
-// ME_ROUTE_PLACEHOLDER
+app.get("/api/me", (req, res) => {
+  return res.json(req.user);
+});
 
 // --- Authors routes ---
 app.get("/api/authors", async (_req, res) => {
