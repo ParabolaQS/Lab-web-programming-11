@@ -1,28 +1,51 @@
 import express from "express";
 import cors from "cors";
+import bcrypt from "bcrypt";
+import jwt from "jsonwebtoken";
 import mongoose from "mongoose";
 import { fileURLToPath } from "node:url";
 import { Author } from "./models/Author.js";
 import { Book, GENRES } from "./models/Book.js";
+import { User } from "./models/User.js";
+import { requestLogger } from "./middleware/requestLogger.js";
+import { validateId } from "./middleware/validateId.js";
+import { requireAuth, requireRole } from "./middleware/auth.js";
 
 const PORT = Number(process.env.PORT) || 3000;
 const CLIENT_ORIGIN = process.env.CLIENT_ORIGIN || "http://localhost:5173";
 const MONGODB_URI =
   process.env.MONGODB_URI || "mongodb://127.0.0.1:27017/readinglist";
+const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || "1h";
+const BCRYPT_COST = 12;
+// Pre-generated bcrypt cost-12 hash used when login email is unknown to equalize response timing.
+const DUMMY_PASSWORD_HASH =
+  "$2b$12$w4vnttdQjgY7/EmPZbD15eYGnJxSawF6ACbTbH.6j8WOb5BrbK88e";
+
+export function assertJwtSecret() {
+  const secret = process.env.JWT_SECRET;
+  if (typeof secret !== "string" || secret.length < 32) {
+    console.error(
+      "FATAL: JWT_SECRET environment variable must be set and at least 32 characters long.",
+    );
+    process.exit(1);
+  }
+  return secret;
+}
 
 export const app = express();
 
-app.use((req, res, next) => {
-  console.log(`${new Date().toISOString()} ${req.method} ${req.originalUrl}`);
-  next();
-});
+// 1. Request logger (never logs body or Authorization header)
+app.use(requestLogger);
 
+// 2. CORS before requireAuth so browser OPTIONS preflights succeed without a token
 app.use(
   cors({
     origin: CLIENT_ORIGIN,
-    exposedHeaders: ["X-Total-Count", "Location"],
+    exposedHeaders: ["X-Total-Count", "Location", "WWW-Authenticate"],
   }),
 );
+
+// 3. JSON body parser before routes
 app.use(express.json());
 
 export function createHttpError(status, message, details) {
@@ -30,12 +53,6 @@ export function createHttpError(status, message, details) {
   error.status = status;
   if (details) error.details = details;
   return error;
-}
-
-export function assertValidObjectId(id, label = "id") {
-  if (!mongoose.isObjectIdOrHexString(id)) {
-    throw createHttpError(400, `Invalid ${label} format.`);
-  }
 }
 
 export function translateDatabaseError(error) {
@@ -70,14 +87,25 @@ function requirePlainObject(body) {
   return body;
 }
 
+// 4. Public auth routes (registered BEFORE requireAuth)
+// AUTH_ROUTES_PLACEHOLDER
+
+// 5. Authentication protection by path prefix
+app.use("/api/me", requireAuth);
+app.use("/api/books", requireAuth);
+app.use("/api/stats", requireAuth);
+app.use("/api/authors", requireAuth);
+
+// 6. Authenticated routes
+// ME_ROUTE_PLACEHOLDER
+
 // --- Authors routes ---
 app.get("/api/authors", async (_req, res) => {
   const authors = await Author.find().sort({ name: 1 });
   return res.json(authors);
 });
 
-app.get("/api/authors/:id", async (req, res) => {
-  assertValidObjectId(req.params.id, "author id");
+app.get("/api/authors/:id", validateId, async (req, res) => {
   const author = await Author.findById(req.params.id);
   if (!author) throw createHttpError(404, "Author not found.");
   return res.json(author);
@@ -93,31 +121,7 @@ app.post("/api/authors", async (req, res) => {
   return res.status(201).location(`/api/authors/${author.id}`).json(author);
 });
 
-app.patch("/api/authors/:id", async (req, res) => {
-  assertValidObjectId(req.params.id, "author id");
-  const body = requirePlainObject(req.body);
-  const author = await Author.findById(req.params.id);
-  if (!author) throw createHttpError(404, "Author not found.");
-  if ("name" in body) author.name = body.name;
-  if ("born" in body) author.born = body.born;
-  await author.save();
-  return res.json(author);
-});
-
-app.delete("/api/authors/:id", async (req, res) => {
-  assertValidObjectId(req.params.id, "author id");
-  const author = await Author.findById(req.params.id);
-  if (!author) throw createHttpError(404, "Author not found.");
-  const hasBooks = await Book.exists({ author: author._id });
-  if (hasBooks) {
-    throw createHttpError(
-      409,
-      "Cannot delete author because one or more books still reference them.",
-    );
-  }
-  await author.deleteOne();
-  return res.status(204).end();
-});
+// AUTHOR_ADMIN_ROUTES_PLACEHOLDER
 
 const ALLOWED_SORTS = new Set(["title", "year", "rating", "createdAt"]);
 
@@ -217,28 +221,6 @@ function parseBooksQuery(query) {
   return { filter, sort, dir: order === "desc" ? -1 : 1, limit, page };
 }
 
-// --- Books read routes ---
-app.get("/api/books", async (req, res) => {
-  const { filter, sort, dir, limit, page } = parseBooksQuery(req.query);
-  const [books, total] = await Promise.all([
-    Book.find(filter)
-      .populate("author", "name")
-      .sort({ [sort]: dir, _id: dir })
-      .skip((page - 1) * limit)
-      .limit(limit),
-    Book.countDocuments(filter),
-  ]);
-  res.set("X-Total-Count", String(total));
-  return res.json(books);
-});
-
-app.get("/api/books/:id", async (req, res) => {
-  assertValidObjectId(req.params.id, "book id");
-  const book = await Book.findById(req.params.id).populate("author", "name");
-  if (!book) throw createHttpError(404, "Book not found.");
-  return res.json(book);
-});
-
 async function assertAuthorExists(authorId) {
   if (authorId === undefined || authorId === null || authorId === "") {
     return;
@@ -258,134 +240,13 @@ function assertTagsArrayIfProvided(body) {
   }
 }
 
-// --- Books write routes ---
-app.post("/api/books", async (req, res) => {
-  const body = requirePlainObject(req.body);
-  assertTagsArrayIfProvided(body);
-  await assertAuthorExists(body.author);
+// BOOKS_AND_STATS_PLACEHOLDER
 
-  const book = new Book({
-    title: body.title,
-    author: body.author,
-    year: body.year,
-    ...(body.genre !== undefined ? { genre: body.genre } : {}),
-    ...(body.read !== undefined ? { read: body.read } : {}),
-    ...(body.rating !== undefined ? { rating: body.rating } : {}),
-    ...(body.tags !== undefined ? { tags: body.tags } : {}),
-  });
-
-  await book.save();
-  await book.populate("author", "name");
-  return res.status(201).location(`/api/books/${book.id}`).json(book);
-});
-
-app.put("/api/books/:id", async (req, res) => {
-  assertValidObjectId(req.params.id, "book id");
-  const body = requirePlainObject(req.body);
-  assertTagsArrayIfProvided(body);
-
-  const book = await Book.findById(req.params.id);
-  if (!book) throw createHttpError(404, "Book not found.");
-
-  await assertAuthorExists(body.author);
-
-  book.title = body.title;
-  book.author = body.author;
-  book.year = body.year;
-  book.genre = body.genre !== undefined ? body.genre : "other";
-  book.read = body.read !== undefined ? body.read : false;
-  book.rating = body.rating !== undefined ? body.rating : null;
-  book.tags = body.tags !== undefined ? body.tags : [];
-
-  await book.save();
-  await book.populate("author", "name");
-  return res.json(book);
-});
-
-app.patch("/api/books/:id", async (req, res) => {
-  assertValidObjectId(req.params.id, "book id");
-  const body = requirePlainObject(req.body);
-  assertTagsArrayIfProvided(body);
-
-  const book = await Book.findById(req.params.id);
-  if (!book) throw createHttpError(404, "Book not found.");
-
-  if ("author" in body) {
-    await assertAuthorExists(body.author);
-  }
-
-  for (const field of ["title", "author", "year", "genre", "read", "rating", "tags"]) {
-    if (field in body) {
-      book[field] = body[field];
-    }
-  }
-
-  await book.save();
-  await book.populate("author", "name");
-  return res.json(book);
-});
-
-app.delete("/api/books/:id", async (req, res) => {
-  assertValidObjectId(req.params.id, "book id");
-  const deleted = await Book.findByIdAndDelete(req.params.id);
-  if (!deleted) throw createHttpError(404, "Book not found.");
-  return res.status(204).end();
-});
-
-// --- Statistics route ---
-app.get("/api/stats", async (_req, res) => {
-  const [result] = await Book.aggregate([
-    {
-      $facet: {
-        summary: [
-          {
-            $group: {
-              _id: null,
-              total: { $sum: 1 },
-              read: { $sum: { $cond: ["$read", 1, 0] } },
-              ratingSum: {
-                $sum: {
-                  $cond: [{ $ne: ["$rating", null] }, "$rating", 0],
-                },
-              },
-              ratingCount: {
-                $sum: {
-                  $cond: [{ $ne: ["$rating", null] }, 1, 0],
-                },
-              },
-            },
-          },
-        ],
-        byGenre: [
-          { $group: { _id: "$genre", count: { $sum: 1 } } },
-          { $sort: { _id: 1 } },
-        ],
-      },
-    },
-  ]);
-
-  const summary = result?.summary?.[0];
-  const total = summary?.total ?? 0;
-  const read = summary?.read ?? 0;
-  const unread = total - read;
-  const averageRating =
-    summary && summary.ratingCount > 0
-      ? Number((summary.ratingSum / summary.ratingCount).toFixed(2))
-      : null;
-
-  const byGenre = {};
-  for (const entry of result?.byGenre ?? []) {
-    if (entry.count > 0) {
-      byGenre[entry._id] = entry.count;
-    }
-  }
-
-  return res.json({ total, read, unread, averageRating, byGenre });
-});
-
+// 7. 404 fallback for unknown API routes
 app.use("/api", (_req, res) => res.status(404).json({ error: "Not found" }));
 app.use((_req, res) => res.status(404).json({ error: "Not found" }));
 
+// 8. Central four-parameter error-handling middleware
 app.use((error, _req, res, next) => {
   if (res.headersSent) return next(error);
   if (error.type === "entity.parse.failed") {
@@ -394,7 +255,7 @@ app.use((error, _req, res, next) => {
   if (error.type === "entity.too.large") {
     return res.status(413).json({ error: "JSON body is too large." });
   }
-  if ([400, 404, 409].includes(error.status)) {
+  if ([400, 401, 403, 404, 409].includes(error.status)) {
     const payload = { error: error.message };
     if (error.details) payload.details = error.details;
     return res.status(error.status).json(payload);
@@ -408,9 +269,10 @@ app.use((error, _req, res, next) => {
 });
 
 export async function startServer() {
+  assertJwtSecret();
   try {
     await mongoose.connect(MONGODB_URI, { serverSelectionTimeoutMS: 5000 });
-    await Promise.all([Author.init(), Book.init()]);
+    await Promise.all([User.init(), Author.init(), Book.syncIndexes()]);
   } catch (error) {
     console.error("Failed to connect to MongoDB:", error.message);
     process.exit(1);
