@@ -190,7 +190,40 @@ app.post("/api/authors", async (req, res) => {
   return res.status(201).location(`/api/authors/${author.id}`).json(author);
 });
 
-// AUTHOR_ADMIN_ROUTES_PLACEHOLDER
+app.patch(
+  "/api/authors/:id",
+  validateId,
+  requireRole("admin"),
+  async (req, res) => {
+    const body = requirePlainObject(req.body);
+    const author = await Author.findById(req.params.id);
+    if (!author) throw createHttpError(404, "Author not found.");
+    if ("name" in body) author.name = body.name;
+    if ("born" in body) author.born = body.born;
+    await author.save();
+    return res.json(author);
+  },
+);
+
+app.delete(
+  "/api/authors/:id",
+  validateId,
+  requireRole("admin"),
+  async (req, res) => {
+    const author = await Author.findById(req.params.id);
+    if (!author) throw createHttpError(404, "Author not found.");
+    // Check books of ANY user before allowing author deletion.
+    const hasBooks = await Book.exists({ author: author._id });
+    if (hasBooks) {
+      throw createHttpError(
+        409,
+        "Cannot delete author because one or more books still reference them.",
+      );
+    }
+    await author.deleteOne();
+    return res.status(204).end();
+  },
+);
 
 const ALLOWED_SORTS = new Set(["title", "year", "rating", "createdAt"]);
 
