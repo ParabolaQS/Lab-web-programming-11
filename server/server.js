@@ -309,7 +309,157 @@ function assertTagsArrayIfProvided(body) {
   }
 }
 
-// BOOKS_AND_STATS_PLACEHOLDER
+// --- Books routes (owner-only) ---
+app.get("/api/books", async (req, res) => {
+  const { filter, sort, dir, limit, page } = parseBooksQuery(req.query);
+  const ownerFilter = { ...filter, owner: req.user._id };
+  const [books, total] = await Promise.all([
+    Book.find(ownerFilter)
+      .populate("author", "name")
+      .sort({ [sort]: dir, _id: dir })
+      .skip((page - 1) * limit)
+      .limit(limit),
+    Book.countDocuments(ownerFilter),
+  ]);
+  res.set("X-Total-Count", String(total));
+  return res.json(books);
+});
+
+app.get("/api/books/:id", validateId, async (req, res) => {
+  const book = await Book.findOne({
+    _id: req.params.id,
+    owner: req.user._id,
+  }).populate("author", "name");
+  if (!book) throw createHttpError(404, "Book not found.");
+  return res.json(book);
+});
+
+app.post("/api/books", async (req, res) => {
+  const body = requirePlainObject(req.body);
+  assertTagsArrayIfProvided(body);
+  await assertAuthorExists(body.author);
+
+  // Owner is always assigned by the server from the authenticated user; req.body.owner is ignored.
+  const book = new Book({
+    owner: req.user._id,
+    title: body.title,
+    author: body.author,
+    year: body.year,
+    ...(body.genre !== undefined ? { genre: body.genre } : {}),
+    ...(body.read !== undefined ? { read: body.read } : {}),
+    ...(body.rating !== undefined ? { rating: body.rating } : {}),
+    ...(body.tags !== undefined ? { tags: body.tags } : {}),
+  });
+
+  await book.save();
+  await book.populate("author", "name");
+  return res.status(201).location(`/api/books/${book.id}`).json(book);
+});
+
+app.put("/api/books/:id", validateId, async (req, res) => {
+  const body = requirePlainObject(req.body);
+  assertTagsArrayIfProvided(body);
+
+  const book = await Book.findOne({ _id: req.params.id, owner: req.user._id });
+  if (!book) throw createHttpError(404, "Book not found.");
+
+  await assertAuthorExists(body.author);
+
+  book.title = body.title;
+  book.author = body.author;
+  book.year = body.year;
+  book.genre = body.genre !== undefined ? body.genre : "other";
+  book.read = body.read !== undefined ? body.read : false;
+  book.rating = body.rating !== undefined ? body.rating : null;
+  book.tags = body.tags !== undefined ? body.tags : [];
+
+  await book.save();
+  await book.populate("author", "name");
+  return res.json(book);
+});
+
+app.patch("/api/books/:id", validateId, async (req, res) => {
+  const body = requirePlainObject(req.body);
+  assertTagsArrayIfProvided(body);
+
+  const book = await Book.findOne({ _id: req.params.id, owner: req.user._id });
+  if (!book) throw createHttpError(404, "Book not found.");
+
+  if ("author" in body) {
+    await assertAuthorExists(body.author);
+  }
+
+  for (const field of ["title", "author", "year", "genre", "read", "rating", "tags"]) {
+    if (field in body) {
+      book[field] = body[field];
+    }
+  }
+
+  await book.save();
+  await book.populate("author", "name");
+  return res.json(book);
+});
+
+app.delete("/api/books/:id", validateId, async (req, res) => {
+  const deleted = await Book.findOneAndDelete({
+    _id: req.params.id,
+    owner: req.user._id,
+  });
+  if (!deleted) throw createHttpError(404, "Book not found.");
+  return res.status(204).end();
+});
+
+// --- Statistics route (caller's own books only) ---
+app.get("/api/stats", async (req, res) => {
+  const [result] = await Book.aggregate([
+    { $match: { owner: req.user._id } },
+    {
+      $facet: {
+        summary: [
+          {
+            $group: {
+              _id: null,
+              total: { $sum: 1 },
+              read: { $sum: { $cond: ["$read", 1, 0] } },
+              ratingSum: {
+                $sum: {
+                  $cond: [{ $ne: ["$rating", null] }, "$rating", 0],
+                },
+              },
+              ratingCount: {
+                $sum: {
+                  $cond: [{ $ne: ["$rating", null] }, 1, 0],
+                },
+              },
+            },
+          },
+        ],
+        byGenre: [
+          { $group: { _id: "$genre", count: { $sum: 1 } } },
+          { $sort: { _id: 1 } },
+        ],
+      },
+    },
+  ]);
+
+  const summary = result?.summary?.[0];
+  const total = summary?.total ?? 0;
+  const read = summary?.read ?? 0;
+  const unread = total - read;
+  const averageRating =
+    summary && summary.ratingCount > 0
+      ? Number((summary.ratingSum / summary.ratingCount).toFixed(2))
+      : null;
+
+  const byGenre = {};
+  for (const entry of result?.byGenre ?? []) {
+    if (entry.count > 0) {
+      byGenre[entry._id] = entry.count;
+    }
+  }
+
+  return res.json({ total, read, unread, averageRating, byGenre });
+});
 
 // 7. 404 fallback for unknown API routes
 app.use("/api", (_req, res) => res.status(404).json({ error: "Not found" }));
