@@ -3,6 +3,17 @@ const BASE = (import.meta.env.VITE_API_URL || "http://localhost:3000").replace(
   "",
 );
 
+let authToken = null;
+let unauthorizedHandler = null;
+
+export function setAuthToken(token) {
+  authToken = token || null;
+}
+
+export function setUnauthorizedHandler(handler) {
+  unauthorizedHandler = typeof handler === "function" ? handler : null;
+}
+
 export class ApiError extends Error {
   constructor(message, { status, details = [] } = {}) {
     super(message);
@@ -16,16 +27,26 @@ export async function requestWithMeta(
   path,
   { method = "GET", body, signal } = {},
 ) {
+  const headers = {};
+  if (body !== undefined) {
+    headers["Content-Type"] = "application/json";
+  }
+
+  const sentToken = authToken;
+  if (sentToken) {
+    headers.Authorization = `Bearer ${sentToken}`;
+  }
+
   const response = await fetch(`${BASE}${path}`, {
     method,
     signal,
-    ...(body !== undefined
-      ? {
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body),
-        }
-      : {}),
+    headers,
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
   });
+
+  if (response.status === 401 && sentToken && unauthorizedHandler) {
+    unauthorizedHandler();
+  }
 
   if (response.status === 204) {
     return { data: null, headers: response.headers, status: response.status };
