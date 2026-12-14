@@ -306,6 +306,60 @@ legend {
   padding: 0.35rem 0.65rem;
   font-size: 0.85rem;
 }
+.author-actions {
+  display: flex;
+  gap: 0.4rem;
+}
+.author-inline-edit {
+  display: grid;
+  gap: 0.5rem;
+  width: 100%;
+}
+.user-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  flex-wrap: wrap;
+}
+.user-identity {
+  letter-spacing: normal;
+  font-weight: 600;
+  color: #182b2b;
+}
+.role-badge {
+  font-style: normal;
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  padding: 0.15rem 0.45rem;
+  border-radius: 999px;
+  background: #e6f1ec;
+  color: #164b3a;
+  margin-left: 0.35rem;
+}
+.auth-main {
+  display: grid;
+  place-items: center;
+  min-height: 75vh;
+}
+.auth-card {
+  width: 100%;
+  max-width: 440px;
+  background: #fff;
+  border: 1px solid #d5e1dc;
+  border-radius: 12px;
+  padding: 2rem;
+}
+.auth-card h1 {
+  font-size: 1.9rem;
+  margin: 1rem 0 0.5rem;
+}
+.auth-tabs {
+  display: flex;
+  gap: 0.5rem;
+}
+.auth-tabs button {
+  flex: 1;
+}
 footer {
   text-align: center;
   padding: 2rem;
